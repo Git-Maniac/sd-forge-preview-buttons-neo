@@ -14,11 +14,3 @@ git clone https://github.com/Git-Maniac/sd-forge-preview-buttons-neo.git
 ```
 
 Then restart the WebUI.
-
-## Update
-
-Go to the folder of the extension and run:
-
-```
-git pull
-```
