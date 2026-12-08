@@ -1,0 +1,183 @@
+# Adds two buttons to the button row under the preview (txt2img and img2img).
+# They sit at the right end of the row, next to the "Create an upscaled version" button.
+#
+#   👁️  hide / show the image (only in the browser, the image is not changed)
+#   🗑️  delete the selected image file from the disk (and the .txt / .csv with the same name)
+#       (only possible while NO image is being generated)
+
+import os
+
+import gradio as gr
+
+from modules import script_callbacks, shared, ui_tempdir
+from modules.ui_components import ToolButton
+
+# The new buttons are created right after the LAST button of the row,
+# so they land at the right end of the row (inside the same gr.Row).
+#   txt2img: the last button is the upscale button (✨)
+#   img2img: the last button is "send to extras" (📐)
+LAST_BUTTON_OF_TAB = {
+    "txt2img_upscale": "txt2img",
+    "img2img_send_to_extras": "img2img",
+}
+
+# Files with the same name as the image and one of these endings are deleted together with the image
+EXTRA_EXTENSIONS = [".txt", ".csv"]
+
+# Filled by on_after_component: tab name -> gallery component.
+# The gallery is created BEFORE the button row, so it is already known when we need it.
+GALLERIES = {}
+
+# Runs in the browser. It toggles "visibility: hidden" on the gallery.
+# "hidden" (and not "display: none") keeps the space, so the page does not jump.
+# The "%s" is replaced by the tab name.
+TOGGLE_JS = """
+() => {
+    const gallery = document.getElementById("%s_gallery");
+    if (!gallery) {
+        return [];
+    }
+    if (gallery.style.visibility === "hidden") {
+        gallery.style.visibility = "visible";
+    } else {
+        gallery.style.visibility = "hidden";
+    }
+    return [];
+}
+"""
+
+# Runs in the browser before the Python function. It sends the gallery content
+# and the number of the selected image (selected_gallery_index is a WebUI function).
+DELETE_JS = "(images, placeholder) => [images, selected_gallery_index()]"
+
+
+# Shows a message in the browser (a small popup).
+def show_warning(text):
+    gr.Warning(text)
+
+
+# Gives the file path of one gallery entry.
+# The gallery gives each entry as a tuple (image, caption), the image is a PIL image
+# that remembers the file it was loaded from in ".filename".
+# (A dictionary with "name" is handled too, in case the gallery type changes.)
+def get_path(entry):
+    if isinstance(entry, dict):
+        path = entry.get("name", "")
+    else:
+        if isinstance(entry, (tuple, list)):
+            entry = entry[0]
+        path = getattr(entry, "filename", "")
+    return str(path).rsplit("?", 1)[0]
+
+
+# Deletes the file of the selected image and gives back the rest of the gallery.
+def delete_selected_image(images, index):
+    # No gallery change if something goes wrong
+    nothing_changed = gr.update()
+
+    # Never delete while an image is generated (the file could be in use)
+    if shared.state.job != "":
+        show_warning("Delete is not possible while an image is being generated.")
+        return nothing_changed
+
+    if not images or index is None or index < 0 or index >= len(images):
+        show_warning("No image selected.")
+        return nothing_changed
+
+    path = get_path(images[index])
+    if path == "":
+        show_warning("The file of this image is unknown.")
+        return nothing_changed
+
+    # A path in the temp folder is only a copy for the browser, the real file is somewhere else.
+    # Deleting the copy would be useless, so we stop here.
+    if ui_tempdir.is_gradio_temp_path(path):
+        show_warning("This image is only a temporary copy, the saved file was not found.")
+        return nothing_changed
+
+    if not os.path.isfile(path):
+        show_warning("File not found: " + path)
+        return nothing_changed
+
+    # The gallery gave us the images as opened PIL images. An opened image keeps its file
+    # locked on Windows (WinError 32), so we close all of them first. We only need the paths.
+    for entry in images:
+        image = entry[0] if isinstance(entry, (tuple, list)) else entry
+        close = getattr(image, "close", None)
+        if close is not None:
+            close()
+
+    # Files with the same name but another ending (for example "00013-xyz.txt") are deleted too.
+    # Only the ones that really exist are in the list.
+    base_name = os.path.splitext(path)[0]
+    paths_to_delete = [path]
+    for extension in EXTRA_EXTENSIONS:
+        extra_path = base_name + extension
+        if os.path.isfile(extra_path):
+            paths_to_delete.append(extra_path)
+
+    # Use the recycle bin if send2trash is installed, so a mistake can be undone
+    try:
+        from send2trash import send2trash
+    except ImportError:
+        send2trash = os.remove
+
+    for file_path in paths_to_delete:
+        try:
+            send2trash(file_path)
+        except OSError as error:
+            # For example: the file is still used by another program
+            show_warning("The file could not be deleted: " + str(error))
+            return nothing_changed
+
+    # The gallery without the deleted image
+    remaining = []
+    for position, image in enumerate(images):
+        if position != index:
+            remaining.append(get_path(image))
+    return remaining
+
+
+# Called by the WebUI after every component is created.
+def on_after_component(component, **kwargs):
+    elem_id = getattr(component, "elem_id", None)
+
+    # Remember the galleries ("txt2img_gallery", "img2img_gallery")
+    if elem_id in ("txt2img_gallery", "img2img_gallery"):
+        GALLERIES[elem_id.replace("_gallery", "")] = component
+        return
+
+    tabname = LAST_BUTTON_OF_TAB.get(elem_id)
+    if tabname is None:
+        return
+
+    # We are still inside the gr.Row of the buttons, so the new buttons are added to that row
+    toggle_button = ToolButton(
+        "👁️",
+        elem_id=f"{tabname}_toggle_preview",
+        tooltip="Hide / show the current image.",
+    )
+    delete_button = ToolButton(
+        "🗑️",
+        elem_id=f"{tabname}_delete_image",
+        tooltip="Delete the selected image file (only when no image is being generated).",
+    )
+
+    # No Python function is needed for hide / show, the whole work is done by the JavaScript
+    toggle_button.click(
+        fn=None,
+        _js=TOGGLE_JS % tabname,
+        inputs=[],
+        outputs=[],
+    )  # type: ignore
+
+    gallery = GALLERIES[tabname]
+    delete_button.click(
+        fn=delete_selected_image,
+        _js=DELETE_JS,
+        inputs=[gallery, delete_button],  # the button is only a placeholder for the index
+        outputs=[gallery],
+    )  # type: ignore
+
+
+script_callbacks.on_after_component(on_after_component)

@@ -1,0 +1,10 @@
+# sd-forge-preview-buttons-neo
+
+Extension for Stable Diffusion WebUI Forge Neo. It adds two buttons to the button row under the preview (txt2img and img2img):
+
+- 👁️ **Hide / show** the current image (only in the browser, the image is not changed).
+- 🗑️ **Delete** the selected image file from the disk, together with files of the same name ending in `.txt` or `.csv`. The files go to the recycle bin if `send2trash` is installed. Not possible while an image is being generated.
+
+## Install
+
+Copy the folder to `extensions` of the WebUI (or install it by URL in the Extensions tab) and restart the WebUI.
