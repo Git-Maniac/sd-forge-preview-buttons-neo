@@ -7,4 +7,18 @@ Extension for Stable Diffusion WebUI Forge Neo. It adds two buttons to the butto
 
 ## Install
 
-Copy the folder to `extensions` of the WebUI (or install it by URL in the Extensions tab) and restart the WebUI.
+Go to the `extensions` folder of the WebUI and run:
+
+```
+git clone https://github.com/Git-Maniac/sd-forge-preview-buttons-neo.git
+```
+
+Then restart the WebUI.
+
+## Update
+
+Go to the folder of the extension and run:
+
+```
+git pull
+```
