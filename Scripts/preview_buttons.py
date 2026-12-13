@@ -7,6 +7,7 @@
 #       (only possible while NO image is being generated)
 
 import os
+import shlex
 import subprocess
 
 import gradio as gr
@@ -28,6 +29,7 @@ SETTING_TOGGLE = "preview_buttons_show_toggle"
 SETTING_DELETE = "preview_buttons_show_delete"
 SETTING_OPEN = "preview_buttons_show_open"
 SETTING_OPEN_APP = "preview_buttons_open_app"
+SETTING_OPEN_ARGS = "preview_buttons_open_args"
 
 # Files with the same name as the image and one of these endings are deleted together with the image
 EXTRA_EXTENSIONS = [".txt", ".csv"]
@@ -57,6 +59,26 @@ TOGGLE_JS = """
 # Runs in the browser before the Python function. It sends the gallery content
 # and the number of the selected image (selected_gallery_index is a WebUI function).
 DELETE_JS = "(images, placeholder) => [images, selected_gallery_index()]"
+
+# Runs in the browser before the delete function. It asks "Delete this file?".
+# If the user clicks Cancel, the index CANCELLED is sent, and Python then does nothing.
+# The "%d" is replaced by CANCELLED, so the number exists only in one place.
+CONFIRM_DELETE_JS = """
+(images, placeholder) => {
+    const index = selected_gallery_index();
+    // No image selected: no question, Python shows the warning "No image selected."
+    if (!images || images.length === 0 || index === null || index < 0) {
+        return [images, index];
+    }
+    if (!confirm("Delete the selected image file (and its .txt / .csv)?")) {
+        return [images, %d];
+    }
+    return [images, index];
+}
+"""
+
+# This index means "the user clicked Cancel"
+CANCELLED = -2
 
 
 # Shows a message in the browser (a small popup).
@@ -117,9 +139,17 @@ def open_selected_image(images, index):
     if path is None:
         return
 
+    # The parameters are split like a command line. posix=False keeps Windows backslashes,
+    # so the quotes are removed by hand afterwards.
+    args_text = str(getattr(shared.opts, SETTING_OPEN_ARGS, "")).strip()
+    arguments = [part.strip('"') for part in shlex.split(args_text, posix=False)]
+
+    # The command is: program, parameters, image file
+    command = [app_path] + arguments + [path]
+
     # Popen does not wait, so the WebUI stays usable while the program is open
     try:
-        subprocess.Popen([app_path, path])
+        subprocess.Popen(command)
     except OSError as error:
         show_warning("The program could not be started: " + str(error))
 
@@ -128,6 +158,10 @@ def open_selected_image(images, index):
 def delete_selected_image(images, index):
     # No gallery change if something goes wrong
     nothing_changed = gr.update()
+
+    # The user clicked Cancel in the question, nothing to do
+    if index == CANCELLED:
+        return nothing_changed
 
     # Never delete while an image is generated (the file could be in use)
     if shared.state.job != "":
@@ -228,7 +262,7 @@ def on_after_component(component, **kwargs):
         gallery = GALLERIES[tabname]
         delete_button.click(
             fn=delete_selected_image,
-            _js=DELETE_JS,
+            _js=CONFIRM_DELETE_JS % CANCELLED,
             inputs=[gallery, delete_button],  # the button is only a placeholder for the index
             outputs=[gallery],
         )  # type: ignore
@@ -258,6 +292,14 @@ def on_ui_settings():
         shared.OptionInfo(
             "",
             r'Program for the ↗️ button, full path, e.g. C:\Program Files\XnViewMP\xnviewmp.exe',
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        SETTING_OPEN_ARGS,
+        shared.OptionInfo(
+            "",
+            "Parameters for the program (optional), e.g. -browse",
             section=section,
         ),
     )

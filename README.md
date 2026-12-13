@@ -8,7 +8,7 @@ Extension for Stable Diffusion WebUI Forge Neo. It adds three buttons to the but
 
 ## Settings
 
-Under **Settings > Preview Buttons** each button can be switched on or off, and the program for the ↗️ button is set. Click **Apply settings** and then **Reload UI** for the change to take effect.
+Under **Settings > Preview Buttons** each button can be switched on or off, and the program and its parameters for the ↗️ button are set. The program is started as `program parameters imagefile`, e.g. `xnviewmp.exe -show -max image.png`. Click **Apply settings** and then **Reload UI** for the change to take effect.
 
 ## Install
 
