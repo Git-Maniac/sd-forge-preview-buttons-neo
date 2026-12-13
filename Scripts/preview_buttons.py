@@ -2,10 +2,12 @@
 # They sit at the right end of the row, next to the "Create an upscaled version" button.
 #
 #   👁️  hide / show the image (only in the browser, the image is not changed)
+#   ↗️  open the selected image file with an external program (path set in the settings)
 #   🗑️  delete the selected image file from the disk (and the .txt / .csv with the same name)
 #       (only possible while NO image is being generated)
 
 import os
+import subprocess
 
 import gradio as gr
 
@@ -20,6 +22,12 @@ LAST_BUTTON_OF_TAB = {
     "txt2img_upscale": "txt2img",
     "img2img_send_to_extras": "img2img",
 }
+
+# Names of the two settings (Settings > Preview Buttons). Both are on by default.
+SETTING_TOGGLE = "preview_buttons_show_toggle"
+SETTING_DELETE = "preview_buttons_show_delete"
+SETTING_OPEN = "preview_buttons_show_open"
+SETTING_OPEN_APP = "preview_buttons_open_app"
 
 # Files with the same name as the image and one of these endings are deleted together with the image
 EXTRA_EXTENSIONS = [".txt", ".csv"]
@@ -70,6 +78,52 @@ def get_path(entry):
     return str(path).rsplit("?", 1)[0]
 
 
+# Gives the real file path of the selected image, or None (after showing a warning).
+# Used by the delete button and the open button, so the checks exist only once.
+def get_selected_file(images, index):
+    if not images or index is None or index < 0 or index >= len(images):
+        show_warning("No image selected.")
+        return None
+
+    path = get_path(images[index])
+    if path == "":
+        show_warning("The file of this image is unknown.")
+        return None
+
+    # A path in the temp folder is only a copy for the browser, the real file is somewhere else.
+    if ui_tempdir.is_gradio_temp_path(path):
+        show_warning("This image is only a temporary copy, the saved file was not found.")
+        return None
+
+    if not os.path.isfile(path):
+        show_warning("File not found: " + path)
+        return None
+
+    return path
+
+
+# Opens the file of the selected image with the program from the settings.
+def open_selected_image(images, index):
+    app_path = str(getattr(shared.opts, SETTING_OPEN_APP, "")).strip().strip('"')
+    if app_path == "":
+        show_warning("No program set. Enter its path in Settings > Preview Buttons.")
+        return
+
+    if not os.path.isfile(app_path):
+        show_warning("Program not found: " + app_path)
+        return
+
+    path = get_selected_file(images, index)
+    if path is None:
+        return
+
+    # Popen does not wait, so the WebUI stays usable while the program is open
+    try:
+        subprocess.Popen([app_path, path])
+    except OSError as error:
+        show_warning("The program could not be started: " + str(error))
+
+
 # Deletes the file of the selected image and gives back the rest of the gallery.
 def delete_selected_image(images, index):
     # No gallery change if something goes wrong
@@ -80,23 +134,8 @@ def delete_selected_image(images, index):
         show_warning("Delete is not possible while an image is being generated.")
         return nothing_changed
 
-    if not images or index is None or index < 0 or index >= len(images):
-        show_warning("No image selected.")
-        return nothing_changed
-
-    path = get_path(images[index])
-    if path == "":
-        show_warning("The file of this image is unknown.")
-        return nothing_changed
-
-    # A path in the temp folder is only a copy for the browser, the real file is somewhere else.
-    # Deleting the copy would be useless, so we stop here.
-    if ui_tempdir.is_gradio_temp_path(path):
-        show_warning("This image is only a temporary copy, the saved file was not found.")
-        return nothing_changed
-
-    if not os.path.isfile(path):
-        show_warning("File not found: " + path)
+    path = get_selected_file(images, index)
+    if path is None:
         return nothing_changed
 
     # The gallery gave us the images as opened PIL images. An opened image keeps its file
@@ -151,33 +190,86 @@ def on_after_component(component, **kwargs):
     if tabname is None:
         return
 
-    # We are still inside the gr.Row of the buttons, so the new buttons are added to that row
-    toggle_button = ToolButton(
-        "👁️",
-        elem_id=f"{tabname}_toggle_preview",
-        tooltip="Hide / show the current image.",
-    )
-    delete_button = ToolButton(
-        "🗑️",
-        elem_id=f"{tabname}_delete_image",
-        tooltip="Delete the selected image file (only when no image is being generated).",
-    )
+    # We are still inside the gr.Row of the buttons, so the new buttons are added to that row.
+    # The settings are read here, while the UI is built, so a change needs "Reload UI".
+    if getattr(shared.opts, SETTING_TOGGLE, True):
+        toggle_button = ToolButton(
+            "👁️",
+            elem_id=f"{tabname}_toggle_preview",
+            tooltip="Hide / show the current image.",
+        )
+        # No Python function is needed for hide / show, the whole work is done by the JavaScript
+        toggle_button.click(
+            fn=None,
+            _js=TOGGLE_JS % tabname,
+            inputs=[],
+            outputs=[],
+        )  # type: ignore
 
-    # No Python function is needed for hide / show, the whole work is done by the JavaScript
-    toggle_button.click(
-        fn=None,
-        _js=TOGGLE_JS % tabname,
-        inputs=[],
-        outputs=[],
-    )  # type: ignore
+    if getattr(shared.opts, SETTING_OPEN, True):
+        open_button = ToolButton(
+            "↗️",
+            elem_id=f"{tabname}_open_image",
+            tooltip="Open the selected image file with the program from Settings > Preview Buttons.",
+        )
+        open_button.click(
+            fn=open_selected_image,
+            _js=DELETE_JS,  # same data is needed: gallery content + selected index
+            inputs=[GALLERIES[tabname], open_button],  # the button is only a placeholder for the index
+            outputs=[],
+        )  # type: ignore
 
-    gallery = GALLERIES[tabname]
-    delete_button.click(
-        fn=delete_selected_image,
-        _js=DELETE_JS,
-        inputs=[gallery, delete_button],  # the button is only a placeholder for the index
-        outputs=[gallery],
-    )  # type: ignore
+    if getattr(shared.opts, SETTING_DELETE, True):
+        delete_button = ToolButton(
+            "🗑️",
+            elem_id=f"{tabname}_delete_image",
+            tooltip="Delete the selected image file (only when no image is being generated).",
+        )
+        gallery = GALLERIES[tabname]
+        delete_button.click(
+            fn=delete_selected_image,
+            _js=DELETE_JS,
+            inputs=[gallery, delete_button],  # the button is only a placeholder for the index
+            outputs=[gallery],
+        )  # type: ignore
+
+
+# Adds the two checkboxes to the settings page (own section "Preview Buttons").
+def on_ui_settings():
+    section = ("preview_buttons", "Preview Buttons")
+    shared.opts.add_option(
+        SETTING_TOGGLE,
+        shared.OptionInfo(
+            True,
+            "Show the 👁️ hide / show button (needs Reload UI)",
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        SETTING_OPEN,
+        shared.OptionInfo(
+            True,
+            "Show the ↗️ open with program button (needs Reload UI)",
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        SETTING_OPEN_APP,
+        shared.OptionInfo(
+            "",
+            r'Program for the ↗️ button, full path, e.g. C:\Program Files\XnViewMP\xnviewmp.exe',
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        SETTING_DELETE,
+        shared.OptionInfo(
+            True,
+            "Show the 🗑️ delete button (needs Reload UI)",
+            section=section,
+        ),
+    )
 
 
 script_callbacks.on_after_component(on_after_component)
+script_callbacks.on_ui_settings(on_ui_settings)
