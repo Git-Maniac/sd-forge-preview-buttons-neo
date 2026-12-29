@@ -10,12 +10,12 @@ Extension for Stable Diffusion WebUI Forge Neo. It adds three buttons to the but
 
 Under **Settings > Preview Buttons** each button can be switched on or off, and the program and its parameters for the ↗️ button are set. The program is started as `program parameters imagefile`, e.g. `xnviewmp.exe -show -max image.png`. Click **Apply settings** and then **Reload UI** for the change to take effect.
 
-## Install
+## 📦 Installation
 
-Go to the `extensions` folder of the WebUI and run:
-
-```
-git clone https://github.com/Git-Maniac/sd-forge-preview-buttons-neo.git
-```
-
-Then restart the WebUI.
+1. Open Forge Neo
+2. Go to Extensions → Install from URL
+3. Paste:
+   ```
+   https://github.com/Git-Maniac/sd-forge-preview-buttons-neo
+   ```
+4. Click Install and reload the WebUI
