@@ -16,7 +16,7 @@ Under **Settings > Preview Buttons** each button can be switched on or off, and 
 
 1. Open Forge Neo
 2. Go to Extensions → Install from URL
-3. GitHub Repository URL -> Paste this:
+3. GitHub Repository URL → Paste this:
    ```
    https://github.com/Git-Maniac/sd-forge-preview-buttons-neo
    ```
